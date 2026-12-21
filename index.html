@@ -312,6 +312,37 @@ input::placeholder { color: var(--muted); }
 }
 .reader .episode-meta { margin-top: 1.25rem; }
 .reader h1 { margin-top: .75rem; font-size: clamp(1.85rem, 5vw, 3.1rem); line-height: 1.28; letter-spacing: -.035em; overflow-wrap: anywhere; }
+.stroke-title { position: relative; }
+.stroke-title-fill { display: none; }
+@supports (-webkit-text-stroke: 1px currentColor) {
+  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    .stroke-title-outline {
+      display: block;
+      -webkit-text-stroke: .8px var(--accent);
+      animation: title-outline 720ms ease-out both, title-settle 1ms 1500ms forwards;
+    }
+    .stroke-title-fill {
+      display: block;
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      user-select: none;
+      animation: title-fill 780ms 720ms ease-in-out both;
+    }
+    .stroke-title-fill::before { content: attr(data-title); }
+    @keyframes title-outline {
+      from { color: transparent; clip-path: inset(0 100% 0 0); }
+      to { color: transparent; clip-path: inset(0); }
+    }
+    @keyframes title-fill {
+      from { clip-path: inset(0 100% 0 0); }
+      to { clip-path: inset(0); }
+    }
+    @keyframes title-settle {
+      to { color: var(--ink); }
+    }
+  }
+}
 .reader .episode-summary { margin-top: 1rem; font-size: 1.125rem; line-height: 1.8; }
 .reader .episode-actions { margin-top: 1rem; }
 .reader-layout { display: grid; gap: clamp(1rem, 3vw, 2rem); }
@@ -456,6 +487,10 @@ function episodeLink(episode, label) {
   return `<a class="read-link" href="?episode=${encodeURIComponent(episode.date)}">${label}</a>`;
 }
 
+function readerHeading(text) {
+  return text.replace(/[#*0-9]\uFE0F?\u20E3|[\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Modifier}\uFE0E\uFE0F\u200D\u{E0020}-\u{E007F}]/gu, "").trim();
+}
+
 function renderReader(date) {
   document.body.classList.add("reading-page");
   const episode = EPISODES.find(entry => entry.date === date);
@@ -469,12 +504,13 @@ function renderReader(date) {
     main.innerHTML = '<article class="reader"><h1>找不到這一集</h1><a class="read-link" href="' + esc(archiveUrl.href) + '">返回集數總覽</a></article>';
     return;
   }
-  document.title = `${episode.title}｜財經皓角速解讀`;
+  const heading = readerHeading(episode.title);
+  document.title = `${heading}｜財經皓角速解讀`;
   main.innerHTML = `<article class="reader" aria-labelledby="reader-title">
     <header class="reader-header">
       <a href="${esc(archiveUrl.href)}">← 返回集數總覽</a>
       ${episodeMeta(episode)}
-      <h1 id="reader-title">${esc(episode.title)}</h1>
+      <h1 id="reader-title" class="stroke-title"><span class="stroke-title-outline">${esc(heading)}</span><span class="stroke-title-fill" data-title="${esc(heading)}" aria-hidden="true"></span></h1>
       <p class="episode-summary">${esc(episode.summary)}</p>
       ${episodeActions(episode)}
     </header>
@@ -483,14 +519,14 @@ function renderReader(date) {
         <details${matchMedia("(min-width: 56rem)").matches ? " open" : ""}>
           <summary>段落目錄</summary>
           <ol>${episode.points.map((point, index) => `<li>
-            <a href="#point-${index + 1}"><span aria-hidden="true">${String(index + 1).padStart(2, "0")}</span>${esc(point.heading)}</a>
+            <a href="#point-${index + 1}"><span aria-hidden="true">${String(index + 1).padStart(2, "0")}</span>${esc(readerHeading(point.heading))}</a>
           </li>`).join("")}</ol>
         </details>
       </nav>
       <section class="reader-points" aria-labelledby="points-title">
         <h2 id="points-title">本集重點</h2>
         ${episode.points.map((point, index) => `<section class="reader-point" id="point-${index + 1}" tabindex="-1">
-          <h3>${index + 1}. ${esc(point.heading)}</h3>
+          <h3>${index + 1}. ${esc(readerHeading(point.heading))}</h3>
           <p>${esc(point.body)}</p>
         </section>`).join("")}
         <p class="method">整理方式：${esc(episode.method)}</p>
