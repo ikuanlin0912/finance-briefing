@@ -258,9 +258,57 @@ input::placeholder { color: var(--muted); }
 .reader {
   max-width: 47rem;
   margin: clamp(2rem, 6vw, 4.5rem) auto;
-  padding: clamp(1.15rem, 5vw, 3.5rem);
-  border-radius: 1.1rem;
+}
+.reading-page {
+  --glass-tint: #ffffffb8;
+  --glass-highlight: #ffffffed;
+  --glass-edge: #b6c9dfb8;
+  --glass-shadow: #42628b20;
+  background:
+    radial-gradient(ellipse at 8% 12%, #b9d9fa 0%, transparent 46%),
+    radial-gradient(ellipse at 92% 55%, #ccd9f3 0%, transparent 48%),
+    radial-gradient(ellipse at 30% 95%, #c7e6ec 0%, transparent 50%), var(--bg);
+  background-attachment: fixed;
+}
+.reader-header, .reader-toc, .reader-points, .reader:not(:has(.reader-layout)) {
+  --glass-radius: clamp(1.15rem, 3vw, 1.75rem);
+  border: 1px solid var(--glass-edge);
+  border-radius: var(--glass-radius);
   background: var(--surface);
+  box-shadow: inset 0 1px 0 var(--glass-highlight), 0 10px 30px var(--glass-shadow);
+}
+.reader-header, .reader-points, .reader:not(:has(.reader-layout)) {
+  padding: clamp(1.15rem, 4vw, 2.6rem);
+}
+.reader-toc { padding: 1rem; }
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .reader-header, .reader-toc, .reader-points, .reader:not(:has(.reader-layout)) {
+    background: linear-gradient(135deg, var(--glass-highlight) 0%, transparent 38%, transparent 70%, var(--glass-tint) 100%), var(--glass-tint);
+    -webkit-backdrop-filter: blur(18px) saturate(1.4);
+    backdrop-filter: blur(18px) saturate(1.4);
+    box-shadow: inset 0 1px 0 var(--glass-highlight), inset 0 -1px 0 var(--glass-highlight), inset 0 0 12px var(--glass-edge), 0 12px 36px var(--glass-shadow);
+  }
+}
+@media (prefers-color-scheme: dark) {
+  .reading-page {
+    --glass-tint: #161d2cba;
+    --glass-highlight: #667c9b3d;
+    --glass-edge: #647c9d70;
+    --glass-shadow: #0005;
+    background:
+      radial-gradient(ellipse at 8% 12%, #20395c 0%, transparent 48%),
+      radial-gradient(ellipse at 92% 55%, #26334e 0%, transparent 50%),
+      radial-gradient(ellipse at 30% 95%, #17383e 0%, transparent 50%), var(--bg);
+    background-attachment: fixed;
+  }
+}
+@media (forced-colors: active) {
+  .reader-header, .reader-toc, .reader-points, .reader:not(:has(.reader-layout)) {
+    background: Canvas;
+    border-color: CanvasText;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
 }
 .reader .episode-meta { margin-top: 1.25rem; }
 .reader h1 { margin-top: .75rem; font-size: clamp(1.85rem, 5vw, 3.1rem); line-height: 1.28; letter-spacing: -.035em; overflow-wrap: anywhere; }
@@ -268,7 +316,7 @@ input::placeholder { color: var(--muted); }
 .reader .episode-actions { margin-top: 1rem; }
 .reader-layout { display: grid; gap: clamp(1rem, 3vw, 2rem); }
 .reader-toc { min-width: 0; }
-.reader-toc details { border-block: 1px solid var(--line); }
+.reader-toc details { border-block: 0; }
 .reader-toc summary {
   cursor: pointer;
   padding: .8rem 0;
@@ -300,9 +348,8 @@ input::placeholder { color: var(--muted); }
 .reader-points > h2 { margin-bottom: .55rem; }
 @media (min-width: 56rem) {
   .reader:has(.reader-layout) { max-width: none; }
-  .reader-header { max-width: 42rem; }
-  .reader-layout { grid-template-columns: minmax(11rem, 15rem) minmax(0, 42rem); margin-top: 2rem; }
-  .reader-toc { position: sticky; top: 1.5rem; align-self: start; max-height: calc(100vh - 3rem); overflow: auto; padding-inline: .25rem; }
+  .reader-layout { grid-template-columns: minmax(11rem, 15rem) minmax(0, 1fr); margin-top: 2rem; }
+  .reader-toc { position: sticky; top: 1.5rem; align-self: start; max-height: calc(100vh - 3rem); overflow: auto; }
 }
 @media (max-width: 55.999rem) {
   .reader-layout { margin-top: 1.5rem; }
@@ -410,6 +457,7 @@ function episodeLink(episode, label) {
 }
 
 function renderReader(date) {
+  document.body.classList.add("reading-page");
   const episode = EPISODES.find(entry => entry.date === date);
   const main = document.getElementById("main");
   const archiveUrl = new URL(location.href);
