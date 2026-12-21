@@ -94,7 +94,7 @@ time { font-variant-numeric: tabular-nums; }
 .hero .episode-summary { max-width: 35rem; margin: 1rem auto 0; }
 .chips { display: flex; flex-wrap: wrap; gap: .4rem; margin: .85rem 0 0; padding: 0; list-style: none; }
 .chip { border-radius: 99px; background: var(--soft); padding: .13rem .65rem; font-size: .78rem; }
-.archive { margin: clamp(3rem, 8vw, 6rem) auto; max-width: 52rem; scroll-margin-top: 1.5rem; }
+.archive { margin: clamp(3rem, 8vw, 6rem) auto; max-width: 64rem; scroll-margin-top: 1.5rem; }
 .archive h2 { font-size: clamp(1.85rem, 4vw, 2.75rem); letter-spacing: -.04em; }
 .controls { margin-top: .85rem; }
 label { display: block; font-size: .84rem; font-weight: 700; margin-bottom: .35rem; }
@@ -138,12 +138,67 @@ input::placeholder { color: var(--muted); }
 .results-bar .reset { border-color: transparent; color: var(--accent); }
 .results-bar .reset:hover { background: var(--surface); border-color: var(--line); }
 .card-list {
-  border-radius: 1.1rem;
-  background: var(--surface);
-  padding-inline: clamp(1rem, 4vw, 1.7rem);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(1rem, 2.5vw, 1.5rem);
 }
-.card { padding-block: 1.25rem; }
-.card:has(~ .card:not([hidden])) { border-bottom: 1px solid var(--line); }
+.card {
+  --plate: #e6e9ee;
+  --plate-edge: #c4ccd6;
+  --plate-light: #fff;
+  --plate-shadow: #bdc8d6;
+  --plate-glare: #ffffffc9;
+  --plate-depth: #24344c24;
+  --glare-x: 50%;
+  --glare-y: 20%;
+  --glare-strength: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: clamp(1.1rem, 3vw, 1.6rem);
+  border: 1px solid var(--plate-edge);
+  border-radius: 1.4rem;
+  background:
+    radial-gradient(ellipse at var(--glare-x) var(--glare-y), var(--plate-glare), transparent 62%),
+    linear-gradient(145deg, var(--plate-light), var(--plate) 48%, var(--plate-shadow));
+  box-shadow: inset 0 1px 0 var(--plate-light), 0 12px 30px -10px var(--plate-depth);
+  position: relative;
+  isolation: isolate;
+}
+.card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: -1;
+  background: linear-gradient(120deg, transparent 10%, var(--plate-glare) 48%, transparent 74%);
+  opacity: var(--glare-strength);
+}
+.card .episode-title { font-size: clamp(1.15rem, 2.3vw, 1.4rem); }
+.card .episode-summary { line-height: 1.7; }
+.card .chip { background: color-mix(in srgb, var(--surface) 78%, transparent); }
+.card .episode-actions { margin-top: auto; padding-top: 1.05rem; }
+@media (prefers-color-scheme: dark) {
+  .card {
+    --plate: #222731;
+    --plate-edge: #485264;
+    --plate-light: #424d60;
+    --plate-shadow: #131820;
+    --plate-glare: #8caad42b;
+    --plate-depth: #0009;
+  }
+}
+@media (max-width: 46rem) {
+  .card-list { grid-template-columns: minmax(0, 1fr); }
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .card:hover {
+    transform: perspective(900px) rotateX(var(--card-rotate-x, 0deg)) rotateY(var(--card-rotate-y, 0deg)) translateY(-2px);
+    box-shadow: inset 0 1px 0 var(--plate-light), 0 20px 42px -12px var(--plate-depth);
+  }
+  .card::before { transition: opacity 220ms ease; }
+}
 .episode-actions { margin-top: 1rem; font-size: .875rem; }
 .action-row { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem .75rem; }
 .hero .action-row { justify-content: center; }
@@ -281,7 +336,6 @@ footer { border-top: 1px solid var(--line); padding-block: 1rem 1.8rem; color: v
     transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease, box-shadow 220ms ease, transform 220ms ease;
   }
   @media (hover: hover) {
-    .card:hover { background-color: var(--soft); }
     .tag:hover, .reset:hover { transform: translateY(-2px); }
   }
   @keyframes rise-in {
@@ -479,6 +533,24 @@ function renderHome() {
       ${episodeChips(episode)}
       ${episodeActions(episode, episodeLink(episode, "閱讀本集重點"))}`;
     list.append(article);
+    article.addEventListener("pointermove", event => {
+      if (event.pointerType !== "mouse" || reducedMotion.matches) return;
+      const rect = article.getBoundingClientRect();
+      const x = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+      const y = Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height));
+      article.style.setProperty("--glare-x", `${x * 100}%`);
+      article.style.setProperty("--glare-y", `${y * 100}%`);
+      article.style.setProperty("--glare-strength", ".45");
+      article.style.setProperty("--card-rotate-x", `${(0.5 - y) * 5}deg`);
+      article.style.setProperty("--card-rotate-y", `${(x - 0.5) * 5}deg`);
+    }, { passive: true });
+    article.addEventListener("pointerleave", () => {
+      article.style.removeProperty("--glare-x");
+      article.style.removeProperty("--glare-y");
+      article.style.removeProperty("--glare-strength");
+      article.style.removeProperty("--card-rotate-x");
+      article.style.removeProperty("--card-rotate-y");
+    });
     return {
       article,
       episode,
