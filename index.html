@@ -46,10 +46,10 @@ button { cursor: pointer; }
 a { color: var(--accent); text-underline-offset: .22em; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 [hidden] { display: none !important; }
-.flux-background { position: fixed; inset: 0; z-index: -1; width: 100%; height: 100%; pointer-events: none; }
-body:has(.flux-background) { isolation: isolate; }
+.flux-background, .topography-background { position: fixed; inset: 0; z-index: -1; width: 100%; height: 100%; pointer-events: none; }
+body:has(.flux-background, .topography-background) { isolation: isolate; }
 @media (prefers-reduced-motion: reduce), (forced-colors: active) {
-  .flux-background { display: none; }
+  .flux-background, .topography-background { display: none; }
 }
 .shell { width: min(100% - 2.5rem, 64rem); margin-inline: auto; }
 .masthead .shell {
@@ -316,12 +316,12 @@ input::placeholder { color: var(--muted); }
 .stroke-title-fill { display: none; }
 @supports (-webkit-text-stroke: 1px currentColor) {
   @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-    .stroke-title-outline {
+    .stroke-title:not(.stroke-title--pending) .stroke-title-outline {
       display: block;
       -webkit-text-stroke: .8px var(--accent);
       animation: title-outline 720ms ease-out both, title-settle 1ms 1500ms forwards;
     }
-    .stroke-title-fill {
+    .stroke-title:not(.stroke-title--pending) .stroke-title-fill {
       display: block;
       position: absolute;
       inset: 0;
@@ -491,6 +491,11 @@ function readerHeading(text) {
   return text.replace(/[#*0-9]\uFE0F?\u20E3|[\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Modifier}\uFE0E\uFE0F\u200D\u{E0020}-\u{E007F}]/gu, "").trim();
 }
 
+function strokeHeading(text) {
+  const escaped = esc(text);
+  return `<span class="stroke-title-outline">${escaped}</span><span class="stroke-title-fill" data-title="${escaped}" aria-hidden="true"></span>`;
+}
+
 function renderReader(date) {
   document.body.classList.add("reading-page");
   const episode = EPISODES.find(entry => entry.date === date);
@@ -510,7 +515,7 @@ function renderReader(date) {
     <header class="reader-header">
       <a href="${esc(archiveUrl.href)}">← 返回集數總覽</a>
       ${episodeMeta(episode)}
-      <h1 id="reader-title" class="stroke-title"><span class="stroke-title-outline">${esc(heading)}</span><span class="stroke-title-fill" data-title="${esc(heading)}" aria-hidden="true"></span></h1>
+      <h1 id="reader-title" class="stroke-title">${strokeHeading(heading)}</h1>
       <p class="episode-summary">${esc(episode.summary)}</p>
       ${episodeActions(episode)}
     </header>
@@ -524,15 +529,26 @@ function renderReader(date) {
         </details>
       </nav>
       <section class="reader-points" aria-labelledby="points-title">
-        <h2 id="points-title">本集重點</h2>
+        <h2 id="points-title" class="stroke-title stroke-title--pending">${strokeHeading("本集重點")}</h2>
         ${episode.points.map((point, index) => `<section class="reader-point" id="point-${index + 1}" tabindex="-1">
-          <h3>${index + 1}. ${esc(readerHeading(point.heading))}</h3>
+          <h3 class="stroke-title stroke-title--pending">${strokeHeading(`${index + 1}. ${readerHeading(point.heading)}`)}</h3>
           <p>${esc(point.body)}</p>
         </section>`).join("")}
         <p class="method">整理方式：${esc(episode.method)}</p>
       </section>
     </div>
   </article>`;
+  if ("IntersectionObserver" in window) {
+    const observer = new IntersectionObserver(entries => {
+      entries.forEach(entry => {
+        if (!entry.isIntersecting) return;
+        entry.target.classList.remove("stroke-title--pending");
+        observer.unobserve(entry.target);
+      });
+    }, { threshold: 0.15 });
+    main.querySelectorAll(".stroke-title--pending").forEach(title => observer.observe(title));
+  }
+  initTopographyBackground();
 }
 
 function youtubeLink(episode) {
@@ -1127,6 +1143,160 @@ const link = gl => {
   motion.addEventListener('change', resize);
   forcedColors.addEventListener('change', resize);
   canvas.addEventListener('webglcontextlost', () => { lost = true; canvas.remove(); });
+  resize();
+}
+
+// Top-down contour field adapted from the Topography reference for long-form reading.
+function initTopographyBackground() {
+  const motion = matchMedia("(prefers-reduced-motion: reduce)");
+  const forcedColors = matchMedia("(forced-colors: active)");
+  const dark = matchMedia("(prefers-color-scheme: dark)");
+  if (motion.matches || forcedColors.matches) return;
+  const canvas = document.createElement("canvas");
+  canvas.className = "topography-background";
+  canvas.setAttribute("aria-hidden", "true");
+  const gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: false });
+  if (!gl) return;
+  const vertex = `#version 300 es
+    void main() {
+      vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+      gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+    }`;
+  const fragment = `#version 300 es
+    precision highp float;
+    precision highp int;
+    uniform vec2 uResolution;
+    uniform float uTime;
+    uniform float uDark;
+    uniform vec2 uPointer;
+    uniform float uHover;
+    out vec4 color;
+
+    uint lattice(ivec2 p) {
+      uvec2 q = uvec2(p + 1073741824);
+      uint h = q.x * 2654435761u + q.y * 2246822519u;
+      h = (h ^ (h >> 15u)) * 739982445u;
+      h = (h ^ (h >> 12u)) * 695872825u;
+      return h ^ (h >> 15u);
+    }
+    float corner(ivec2 c, vec2 f) {
+      uint h = lattice(c);
+      vec2 g = vec2(float(h & 65535u), float(h >> 16u)) / 32767.5 - 1.0;
+      return dot(g, f);
+    }
+    float noise(vec2 p) {
+      ivec2 c = ivec2(floor(p));
+      vec2 f = fract(p);
+      vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+      return mix(
+        mix(corner(c, f), corner(c + ivec2(1, 0), f - vec2(1.0, 0.0)), u.x),
+        mix(corner(c + ivec2(0, 1), f - vec2(0.0, 1.0)), corner(c + ivec2(1), f - vec2(1.0)), u.x), u.y);
+    }
+    vec2 octave(vec2 p, vec2 shift) {
+      return vec2(1.6 * p.x - 1.2 * p.y, 1.2 * p.x + 1.6 * p.y) + shift;
+    }
+    float relief(vec2 p) {
+      vec2 morph = vec2(uTime * 0.025, -uTime * 0.018);
+      vec2 w = vec2(noise(p * 0.42 + morph), noise(p * 0.42 - morph.yx + vec2(5.2, 1.3)));
+      p += w * 0.8;
+      float n = noise(p) * 0.55;
+      p = octave(p, vec2(7.1, 3.7));
+      n += noise(p) * 0.15;
+      p = octave(p, vec2(1.9, 8.3));
+      return n + noise(p) * 0.04;
+    }
+    void main() {
+      vec2 uv = gl_FragCoord.xy / uResolution;
+      vec2 p = (gl_FragCoord.xy - uResolution * 0.5) / uResolution.y;
+      float lift = exp(-dot(uv - uPointer, uv - uPointer) * 28.0) * uHover;
+      float height = relief(p * 3.6 + vec2(7.5, uTime * 0.035)) + lift * 0.018;
+      float contour = (height + 0.48) * 27.0;
+      float gap = abs(contour - floor(contour + 0.5));
+      float pixel = max(fwidth(contour), 0.001);
+      float major = 1.0 - step(0.5, mod(floor(contour + 0.5), 5.0));
+      float line = 1.0 - smoothstep(pixel * (0.48 + major * 0.22), pixel * 1.4, gap);
+      float glow = (1.0 - smoothstep(0.0, pixel * 3.3, gap)) * major * 0.16;
+      float alpha = (line * (0.48 + major * 0.28) + glow) * mix(0.29, 0.39, uDark) * (0.8 + lift * 0.2);
+      vec3 tint = mix(vec3(0.18, 0.38, 0.67), vec3(0.31, 0.61, 0.96), uDark);
+      color = vec4(tint * alpha, alpha);
+    }`;
+  function compile(type, source) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    if (gl.getShaderParameter(shader, gl.COMPILE_STATUS)) return shader;
+    gl.deleteShader(shader);
+    return null;
+  }
+  const vs = compile(gl.VERTEX_SHADER, vertex);
+  const fs = compile(gl.FRAGMENT_SHADER, fragment);
+  if (!vs || !fs) {
+    if (vs) gl.deleteShader(vs);
+    if (fs) gl.deleteShader(fs);
+    return;
+  }
+  const program = gl.createProgram();
+  gl.attachShader(program, vs);
+  gl.attachShader(program, fs);
+  gl.linkProgram(program);
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    gl.deleteProgram(program);
+    return;
+  }
+  const vao = gl.createVertexArray();
+  const u = Object.fromEntries(["uResolution", "uTime", "uDark", "uPointer", "uHover"]
+    .map(name => [name, gl.getUniformLocation(program, name)]));
+  let raf = 0;
+  let last = 0;
+  let time = 0;
+  let hover = 0;
+  let engaged = false;
+  let lost = false;
+  const pointer = [0.5, 0.5];
+  document.body.prepend(canvas);
+  function wake() {
+    if (!raf && !document.hidden && !motion.matches && !forcedColors.matches && !lost) raf = requestAnimationFrame(frame);
+  }
+  function resize() {
+    const width = Math.max(1, canvas.clientWidth);
+    const height = Math.max(1, canvas.clientHeight);
+    const ratio = Math.min(devicePixelRatio || 1, 1, 1200 / Math.max(width, height));
+    canvas.width = Math.max(1, Math.round(width * ratio));
+    canvas.height = Math.max(1, Math.round(height * ratio));
+    wake();
+  }
+  function frame(now) {
+    raf = 0;
+    if (document.hidden || motion.matches || forcedColors.matches || lost) return;
+    if (last && now - last < 30) { wake(); return; }
+    time += last ? Math.min((now - last) / 1000, 0.05) : 1 / 30;
+    last = now;
+    hover += ((engaged ? 1 : 0) - hover) * 0.12;
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.useProgram(program);
+    gl.bindVertexArray(vao);
+    gl.uniform2f(u.uResolution, canvas.width, canvas.height);
+    gl.uniform1f(u.uTime, time);
+    gl.uniform1f(u.uDark, dark.matches ? 1 : 0);
+    gl.uniform2fv(u.uPointer, pointer);
+    gl.uniform1f(u.uHover, hover);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    wake();
+  }
+  window.addEventListener("pointermove", event => {
+    if (event.pointerType !== "mouse") return;
+    pointer[0] = event.clientX / Math.max(1, canvas.clientWidth);
+    pointer[1] = 1 - event.clientY / Math.max(1, canvas.clientHeight);
+    engaged = true;
+  }, { passive: true });
+  document.documentElement.addEventListener("pointerleave", () => { engaged = false; });
+  window.addEventListener("resize", resize);
+  document.addEventListener("visibilitychange", () => { last = 0; wake(); });
+  motion.addEventListener("change", resize);
+  forcedColors.addEventListener("change", resize);
+  canvas.addEventListener("webglcontextlost", () => { lost = true; canvas.remove(); });
   resize();
 }
 
