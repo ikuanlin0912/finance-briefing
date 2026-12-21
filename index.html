@@ -60,6 +60,13 @@ a { color: var(--accent); text-underline-offset: .22em; }
 h1, h2, h3, p { margin: 0; }
 .intro { padding-block: clamp(3rem, 8vw, 6.5rem) clamp(2rem, 5vw, 4rem); text-align: center; }
 h1 { font-size: clamp(2.35rem, 7vw, 5rem); line-height: 1.08; letter-spacing: -.055em; }
+.neon-title { position: relative; isolation: isolate; }
+.neon-title canvas { position: absolute; inset: -1rem 0; width: 100%; height: calc(100% + 2rem); pointer-events: none; }
+.neon-title.neon-ready { color: transparent; }
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .neon-title.neon-ready { color: var(--ink); }
+  .neon-title canvas { display: none; }
+}
 .intro p { margin-top: 1rem; color: var(--muted); font-size: clamp(.95rem, 2vw, 1.2rem); }
 .hero {
   --accent: #a6ceff;
@@ -292,7 +299,7 @@ footer { border-top: 1px solid var(--line); padding-block: 1rem 1.8rem; color: v
 </header>
 <main class="shell" id="main">
   <div class="intro">
-    <h1>財經皓角速解讀</h1>
+    <h1 class="neon-title">財經皓角速解讀<canvas aria-hidden="true"></canvas></h1>
     <p>游庭皓平日早晨直播的每日重點整理</p>
   </div>
   <section id="featured" aria-label="最新一集" hidden></section>
@@ -522,9 +529,163 @@ function renderHome() {
   updateResults();
 }
 
+// Render the title as a blurred glyph field, colored by a GPU heat-map shader.
+function initNeonTitle() {
+  const title = document.querySelector('.neon-title');
+  const canvas = title.querySelector('canvas');
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  const forcedColors = matchMedia('(forced-colors: active)');
+  if (motion.matches || forcedColors.matches) return;
+  const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true });
+  if (!gl) return;
+  const vertex = `#version 300 es
+    void main() {
+      vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+      gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+    }`;
+  const fragment = `#version 300 es
+    precision highp float;
+    uniform sampler2D field;
+    uniform vec2 resolution;
+    uniform vec2 spot;
+    uniform float radius;
+    uniform vec3 base;
+    uniform vec3 highlight;
+    out vec4 color;
+    void main() {
+      float f = texture(field, gl_FragCoord.xy / resolution).r;
+      float heat = exp(-dot(gl_FragCoord.xy - spot, gl_FragCoord.xy - spot) / (radius * radius));
+      float body = smoothstep(0.38, 0.72, f);
+      float glow = smoothstep(0.025, 0.55, f) * (0.13 + heat * 0.62);
+      vec3 rgb = mix(base, highlight, heat * (1.0 - body * 0.45));
+      float alpha = max(body, glow);
+      color = vec4(rgb * alpha, alpha);
+    }`;
+  function compile(type, source) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    if (gl.getShaderParameter(shader, gl.COMPILE_STATUS)) return shader;
+    gl.deleteShader(shader);
+    return null;
+  }
+  const vs = compile(gl.VERTEX_SHADER, vertex);
+  const fs = compile(gl.FRAGMENT_SHADER, fragment);
+  if (!vs || !fs) return;
+  const program = gl.createProgram();
+  gl.attachShader(program, vs);
+  gl.attachShader(program, fs);
+  gl.linkProgram(program);
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return;
+  const vao = gl.createVertexArray();
+  const texture = gl.createTexture();
+  const field = document.createElement('canvas');
+  const ctx = field.getContext('2d');
+  if (!ctx) return;
+  const u = Object.fromEntries(['field', 'resolution', 'spot', 'radius', 'base', 'highlight']
+    .map(name => [name, gl.getUniformLocation(program, name)]));
+  const dark = matchMedia('(prefers-color-scheme: dark)');
+  let raf = 0;
+  let visible = true;
+  let ready = false;
+  let pointer = null;
+  let spot = null;
+  let ratio = 1;
+  let radius = 1;
+  let start = 0;
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  function rebuild() {
+    if (gl.isContextLost()) return;
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    if (!width || !height) return;
+    ratio = Math.min(devicePixelRatio || 1, 2, 2400 / Math.max(width, height));
+    canvas.width = field.width = Math.round(width * ratio);
+    canvas.height = field.height = Math.round(height * ratio);
+    const style = getComputedStyle(title);
+    const fontSize = parseFloat(style.fontSize) * ratio;
+    ctx.font = `${style.fontWeight} ${fontSize}px ${style.fontFamily}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const word = title.textContent.trim();
+    const maxWidth = field.width * 0.96;
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, field.width, field.height);
+    ctx.fillStyle = '#fff';
+    ctx.shadowColor = '#fff';
+    ctx.shadowBlur = fontSize * 0.14;
+    ctx.fillText(word, field.width / 2, field.height / 2, maxWidth);
+    ctx.shadowBlur = 0;
+    ctx.fillText(word, field.width / 2, field.height / 2, maxWidth);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, field);
+    radius = fontSize * 1.5;
+    spot = null;
+    ready = true;
+    wake();
+  }
+  function frame(now) {
+    raf = 0;
+    if (!ready || !visible || document.hidden || motion.matches || forcedColors.matches || gl.isContextLost()) return;
+    if (!start) start = now;
+    const w = canvas.width;
+    const h = canvas.height;
+    const t = (now - start) / 1000;
+    const target = pointer || [w * (0.5 + 0.34 * Math.sin(t * 0.65)), h * 0.5];
+    if (!spot) spot = target.slice();
+    spot[0] += (target[0] - spot[0]) * 0.12;
+    spot[1] += (target[1] - spot[1]) * 0.12;
+    gl.viewport(0, 0, w, h);
+    gl.useProgram(program);
+    gl.bindVertexArray(vao);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.uniform1i(u.field, 0);
+    gl.uniform2f(u.resolution, w, h);
+    gl.uniform2f(u.spot, ...spot);
+    gl.uniform1f(u.radius, radius);
+    gl.uniform3fv(u.base, dark.matches ? [0.55, 0.75, 1] : [0.09, 0.21, 0.42]);
+    gl.uniform3fv(u.highlight, dark.matches ? [0.75, 0.93, 1] : [0.13, 0.39, 0.85]);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    title.classList.add('neon-ready');
+    wake();
+  }
+  function wake() {
+    if (!raf && ready && visible && !document.hidden && !motion.matches && !forcedColors.matches && !gl.isContextLost()) {
+      raf = requestAnimationFrame(frame);
+    }
+  }
+  title.addEventListener('pointermove', event => {
+    const rect = canvas.getBoundingClientRect();
+    pointer = [(event.clientX - rect.left) * ratio, (rect.bottom - event.clientY) * ratio];
+  }, { passive: true });
+  title.addEventListener('pointerleave', () => { pointer = null; });
+  new ResizeObserver(rebuild).observe(title);
+  new IntersectionObserver(entries => {
+    visible = entries[0].isIntersecting;
+    wake();
+  }).observe(title);
+  document.addEventListener('visibilitychange', wake);
+  motion.addEventListener('change', rebuild);
+  forcedColors.addEventListener('change', rebuild);
+  canvas.addEventListener('webglcontextlost', () => {
+    title.classList.remove('neon-ready');
+    ready = false;
+  });
+  document.fonts.ready.then(rebuild);
+}
+
 const episodeDate = new URLSearchParams(location.search).get("episode");
 if (episodeDate === null) {
   renderHome();
+  initNeonTitle();
 } else {
   renderReader(episodeDate);
 }
